@@ -338,3 +338,41 @@ function _wp_utf8_codepoint_count( string $text, ?int $byte_offset = 0, ?int $ma
 
 	return $count;
 }
+
+/**
+ * Given a string and a max number of code points to scan past,
+ * returns the number of bytes represented by the span.
+ *
+ * Invalid spans of bytes count as a single code point according
+ * to the maximal subpart rule. This function is a fallback method
+ * for calling `mb_strlen( $text, 'UTF-8' )`.
+ *
+ * @param string $text              Count bytes of span in this text.
+ * @param int    $at                Start counting at this byte offset.
+ * @param int    $max_code_points   Stop counting after this many code points
+ *                                  have been seen, or at the end of the string.
+ * @param ?int   $found_code_points Optional. Set to number of found code points
+ *                                  in span, as this might be smaller than the
+ *                                  maximum count if the string ends too early.
+ * @return int Number of bytes spanned by the code points.
+ */
+function _wp_utf8_codepoint_span( string $text, int $at, int $max_code_points, ?int &$found_code_points = 0 ): int {
+	$was_at            = $at;
+	$invalid_length    = 0;
+	$end               = strlen( $text );
+	$has_noncharacters = false;
+
+	while ( $at < $end && $found_code_points < $max_code_points ) {
+		$needed      = $max_code_points - $found_code_points;
+		$chunk_count = _wp_scan_utf8( $text, $at, $invalid_length, $needed, $has_noncharacters );
+
+		$found_code_points += $chunk_count;
+
+		if ( $found_code_points < $max_code_points ) {
+			$found_code_points += $invalid_length > 0 ? 1 : 0;
+			$at                += $invalid_length;
+		}
+	}
+
+	return $at - $was_at;
+}
