@@ -33,44 +33,42 @@ if ( ! function_exists( '_' ) ) {
  *
  * @ignore
  * @since 4.2.2
+ * @since 6.9.0 Deprecated the `$set` argument.
  * @access private
  *
- * @param bool $set - Used for testing only
- *             null   : default - get PCRE/u capability
- *             false  : Used for testing - return false for future calls to this function
- *             'reset': Used for testing - restore default behavior of this function
+ * @param bool $set Deprecated. This argument is no longer used for testing purposes.
  */
 function _wp_can_use_pcre_u( $set = null ) {
-	static $utf8_pcre = 'reset';
+	static $utf8_pcre = null;
 
-	if ( null !== $set ) {
-		$utf8_pcre = $set;
+	if ( isset( $set ) ) {
+		_deprecated_argument( __FUNCTION__, '6.9.0' );
 	}
 
-	if ( 'reset' === $utf8_pcre ) {
-		$utf8_pcre = true;
-
-		set_error_handler(
-			function ( $errno, $errstr ) use ( &$utf8_pcre ) {
-				if ( str_starts_with( $errstr, 'preg_match():' ) ) {
-					$utf8_pcre = false;
-					return true;
-				}
-
-				return false;
-			},
-			E_WARNING
-		);
-
-		/*
-		 * Attempt to compile a PCRE pattern with the PCRE_UTF8 flag. For
-		 * systems lacking Unicode support this will trigger a warning
-		 * during compilation, which the error handler will intercept.
-		 */
-		preg_match( '//u', '' );
-
-		restore_error_handler();
+	if ( isset( $utf8_pcre ) ) {
+		return $utf8_pcre;
 	}
+
+	$utf8_pcre = true;
+	set_error_handler(
+		function ( $errno, $errstr ) use ( &$utf8_pcre ) {
+			if ( str_starts_with( $errstr, 'preg_match():' ) ) {
+				$utf8_pcre = false;
+				return true;
+			}
+
+			return false;
+		},
+		E_WARNING
+	);
+
+	/*
+	 * Attempt to compile a PCRE pattern with the PCRE_UTF8 flag. For
+	 * systems lacking Unicode support this will trigger a warning
+	 * during compilation, which the error handler will intercept.
+	 */
+	preg_match( '//u', '' );
+	restore_error_handler();
 
 	return $utf8_pcre;
 }
