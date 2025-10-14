@@ -358,17 +358,7 @@ class WP_Font_Face {
 	private function build_font_face_css( array $font_face ) {
 		$css = '';
 
-		/*
-		 * Wrap font-family in quotes if it contains spaces
-		 * and is not already wrapped in quotes.
-		 */
-		if (
-			str_contains( $font_face['font-family'], ' ' ) &&
-			! str_contains( $font_face['font-family'], '"' ) &&
-			! str_contains( $font_face['font-family'], "'" )
-		) {
-			$font_face['font-family'] = '"' . $font_face['font-family'] . '"';
-		}
+		$font_face['font-family'] = $this->normalize_css_font_family( $font_face['font-family'] );
 
 		foreach ( $font_face as $key => $value ) {
 			// Compile the "src" parameter.
@@ -387,6 +377,58 @@ class WP_Font_Face {
 		}
 
 		return $css;
+	}
+
+	/**
+	 * Normalizes a font-face name for use in CSS.
+	 *
+	 * Add quotes to the font-face name and escape problematic characters.
+	 *
+	 * @see https://www.w3.org/TR/css-fonts-4/#font-family-desc
+	 *
+	 * @since 6.9.0
+	 *
+	 * @param string $font_family The font-face name to normalize.
+	 * @return string The normalized font-face name.
+	 */
+	protected function normalize_css_font_family( string $font_family ): string {
+		$font_family = trim( $font_family, " \t\r\f\n" );
+
+		if (
+			strlen( $font_family ) > 1 &&
+			( '"' === $font_family[0] && '"' === $font_family[ strlen( $font_family ) - 1 ] ) ||
+			( "'" === $font_family[0] && "'" === $font_family[ strlen( $font_family ) - 1 ] )
+		) {
+			_doing_it_wrong(
+				__METHOD__,
+				__( 'Font family should not be wrapped in quotes; they will be added automatically.' ),
+				'6.9.0'
+			);
+			return $font_family;
+		}
+
+		return '"' . strtr(
+			$font_family,
+			array(
+				/*
+				 * Normalize preprocessed whitespace.
+				 * https://www.w3.org/TR/css-syntax-3/#input-preprocessing
+				 */
+				"\r"   => '\\A ',
+				"\f"   => '\\A ',
+				"\r\n" => '\\A ',
+
+				/*
+				 * CSS Unicode escaping for problematic characters.
+				 * https://www.w3.org/TR/css-syntax-3/#escaping
+				 */
+				"\n"   => '\\A ',
+				'\\'   => '\\5C ',
+				','    => '\\2C ',
+				'"'    => '\\22 ',
+				'<'    => '\\3C ',
+			)
+		) . '"';
 	}
 
 	/**
