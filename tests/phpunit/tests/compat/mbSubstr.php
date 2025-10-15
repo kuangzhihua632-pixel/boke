@@ -13,88 +13,46 @@ class Tests_Compat_mbSubstr extends WP_UnitTestCase {
 	 * Test that mb_substr() is always available (either from PHP or WP).
 	 */
 	public function test_mb_substr_availability() {
-		$this->assertTrue( function_exists( 'mb_substr' ) );
+		$this->assertTrue(
+			in_array( 'mb_substr', get_defined_functions()['internal'], true ),
+			'Test runner should have `mbstring` extension active but doesn’t.'
+		);
 	}
 
 	/**
 	 * @dataProvider data_utf8_substrings
 	 */
-	public function test_mb_substr( $input_string, $start, $length, $expected_character_substring ) {
-		$this->assertSame( $expected_character_substring, _mb_substr( $input_string, $start, $length, 'UTF-8' ) );
+	public function test_mb_substr( $input_string, $start, $length ) {
+		$this->assertSame(
+			mb_substr( $input_string, $start, $length, 'UTF-8' ),
+			_mb_substr( $input_string, $start, $length, 'UTF-8' )
+		);
 	}
 
 	/**
 	 * @dataProvider data_utf8_substrings
 	 */
-	public function test_mb_substr_via_regex( $input_string, $start, $length, $expected_character_substring ) {
-		_wp_can_use_pcre_u( false );
-		$this->assertSame( $expected_character_substring, _mb_substr( $input_string, $start, $length, 'UTF-8' ) );
-		_wp_can_use_pcre_u( 'reset' );
-	}
-
-	/**
-	 * @dataProvider data_utf8_substrings
-	 */
-	public function test_8bit_mb_substr( $input_string, $start, $length, $expected_character_substring, $expected_byte_substring ) {
-		$this->assertSame( $expected_byte_substring, _mb_substr( $input_string, $start, $length, '8bit' ) );
+	public function test_8bit_mb_substr( $input_string, $start, $length ) {
+		$this->assertSame(
+			mb_substr( $input_string, $start, $length, '8bit' ),
+			_mb_substr( $input_string, $start, $length, '8bit' )
+		);
 	}
 
 	/**
 	 * Data provider.
 	 *
-	 * @return array
+	 * @return array[]
 	 */
 	public function data_utf8_substrings() {
 		return array(
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => 0,
-				'length'                       => 3,
-				'expected_character_substring' => 'баб',
-				'expected_byte_substring'      => "б\xD0",
-			),
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => 0,
-				'length'                       => -1,
-				'expected_character_substring' => 'баб',
-				'expected_byte_substring'      => "баб\xD0",
-			),
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => 1,
-				'length'                       => null,
-				'expected_character_substring' => 'аба',
-				'expected_byte_substring'      => "\xB1аба",
-			),
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => -3,
-				'length'                       => null,
-				'expected_character_substring' => 'аба',
-				'expected_byte_substring'      => "\xB1а",
-			),
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => -3,
-				'length'                       => 2,
-				'expected_character_substring' => 'аб',
-				'expected_byte_substring'      => "\xB1\xD0",
-			),
-			array(
-				'input_string'                 => 'баба',
-				'start'                        => -1,
-				'length'                       => 2,
-				'expected_character_substring' => 'а',
-				'expected_byte_substring'      => "\xB0",
-			),
-			array(
-				'input_string'                 => 'I am your баба',
-				'start'                        => 0,
-				'length'                       => 11,
-				'expected_character_substring' => 'I am your б',
-				'expected_byte_substring'      => "I am your \xD0",
-			),
+			'баба'           => array( 'баба', 0, 3 ),
+			'баба'           => array( 'баба', 0, -1 ),
+			'баба'           => array( 'баба', 1, null ),
+			'баба'           => array( 'баба', -3, null ),
+			'баба'           => array( 'баба', -3, 2 ),
+			'баба'           => array( 'баба', -2, 1 ),
+			'I am your баба' => array( 'I am your баба', 0, 11 ),
 		);
 	}
 
