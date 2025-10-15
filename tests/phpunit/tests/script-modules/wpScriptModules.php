@@ -67,6 +67,7 @@ class Tests_Script_Modules_WpScriptModules extends WP_UnitTestCase {
 
 			$id             = preg_replace( '/-js-module$/', '', (string) $p->get_attribute( 'id' ) );
 			$fetchpriority  = $p->get_attribute( 'fetchpriority' );
+			$router_options = $p->get_attribute( 'data-wp-router-options' );
 			$modules[ $id ] = array_merge(
 				array(
 					'url'           => $p->get_attribute( 'src' ),
@@ -79,6 +80,9 @@ class Tests_Script_Modules_WpScriptModules extends WP_UnitTestCase {
 					$p->get_attribute_names_with_prefix( 'data-' )
 				)
 			);
+			if ( is_string( $router_options ) ) {
+				$modules[ $id ]['data-wp-router-options'] = json_decode( $router_options, true );
+			}
 		}
 
 		return $modules;
@@ -1727,5 +1731,90 @@ HTML;
 			'number 1' => array( 1 ),
 			'string'   => array( 'string' ),
 		);
+	}
+
+	/**
+	 * Tests that load_on_client_navigation defaults to false when registering a script module.
+	 *
+	 * @covers WP_Script_Modules::register
+	 */
+	public function test_load_on_client_navigation_defaults_to_false_for_registered_modules() {
+		$this->script_modules->register( 'foo', '/foo.js' );
+		$registered_modules = $this->get_registered_script_modules( $this->script_modules );
+		$this->assertSame( false, $registered_modules['foo']['load_on_client_navigation'] );
+	}
+
+	/**
+	 * Tests that load_on_client_navigation can be set to true when registering a script module.
+	 *
+	 * @covers WP_Script_Modules::register
+	 */
+	public function test_load_on_client_navigation_true_for_registered_modules() {
+		$this->script_modules->register( 'foo', '/foo.js', array(), false, array( 'load_on_client_navigation' => true ) );
+		$registered_modules = $this->get_registered_script_modules( $this->script_modules );
+		$this->assertSame( true, $registered_modules['foo']['load_on_client_navigation'] );
+	}
+
+	/**
+	 * Tests that load_on_client_navigation can be set to false when registering a script module.
+	 *
+	 * @covers WP_Script_Modules::register
+	 */
+	public function test_load_on_client_navigation_false_for_registered_modules() {
+		$this->script_modules->register( 'foo', '/foo.js', array(), false, array( 'load_on_client_navigation' => false ) );
+		$registered_modules = $this->get_registered_script_modules( $this->script_modules );
+		$this->assertSame( false, $registered_modules['foo']['load_on_client_navigation'] );
+	}
+
+	/**
+	 * Tests that load_on_client_navigation attribute is not added by default for enqueued script modules.
+	 *
+	 * @covers WP_Script_Modules::register
+	 * @covers WP_Script_Modules::enqueue
+	 * @covers WP_Script_Modules::print_enqueued_script_modules
+	 */
+	public function test_load_on_client_navigation_default_for_enqueued_modules() {
+		$this->script_modules->register( 'foo', '/foo.js' );
+		$this->script_modules->enqueue( 'foo' );
+
+		$enqueued_script_modules = $this->get_enqueued_script_modules();
+
+		$this->assertCount( 1, $enqueued_script_modules );
+		$this->assertArrayNotHasKey( 'data-wp-router-options', $enqueued_script_modules['foo'] );
+	}
+
+	/**
+	 * Tests that load_on_client_navigation attribute is added when set to true for enqueued script modules.
+	 *
+	 * @covers WP_Script_Modules::register
+	 * @covers WP_Script_Modules::enqueue
+	 * @covers WP_Script_Modules::print_enqueued_script_modules
+	 */
+	public function test_load_on_client_navigation_true_for_enqueued_modules() {
+		$this->script_modules->register( 'foo', '/foo.js', array(), false, array( 'load_on_client_navigation' => true ) );
+		$this->script_modules->enqueue( 'foo' );
+
+		$enqueued_script_modules = $this->get_enqueued_script_modules();
+
+		$this->assertCount( 1, $enqueued_script_modules );
+		$this->assertArrayHasKey( 'data-wp-router-options', $enqueued_script_modules['foo'] );
+		$this->assertSame( array( 'loadOnClientNavigation' => true ), $enqueued_script_modules['foo']['data-wp-router-options'] );
+	}
+
+	/**
+	 * Tests that load_on_client_navigation attribute is not added when set to false for enqueued script modules.
+	 *
+	 * @covers WP_Script_Modules::register
+	 * @covers WP_Script_Modules::enqueue
+	 * @covers WP_Script_Modules::print_enqueued_script_modules
+	 */
+	public function test_load_on_client_navigation_false_for_enqueued_modules() {
+		$this->script_modules->register( 'foo', '/foo.js', array(), false, array( 'load_on_client_navigation' => false ) );
+		$this->script_modules->enqueue( 'foo' );
+
+		$enqueued_script_modules = $this->get_enqueued_script_modules();
+
+		$this->assertCount( 1, $enqueued_script_modules );
+		$this->assertArrayNotHasKey( 'data-wp-router-options', $enqueued_script_modules['foo'] );
 	}
 }

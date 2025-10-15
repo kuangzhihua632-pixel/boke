@@ -85,6 +85,8 @@ class WP_Script_Modules {
 	 *     Optional. An array of additional args. Default empty array.
 	 *
 	 *     @type 'auto'|'low'|'high' $fetchpriority Fetch priority. Default 'auto'. Optional.
+	 *     @type bool                $load_on_client_navigation Whether the script module should be loaded on client
+	 *                                                          navigation. Default false. Optional.
 	 * }
 	 */
 	public function register( string $id, string $src, array $deps = array(), $version = false, array $args = array() ) {
@@ -129,10 +131,11 @@ class WP_Script_Modules {
 			}
 
 			$this->registered[ $id ] = array(
-				'src'           => $src,
-				'version'       => $version,
-				'dependencies'  => $dependencies,
-				'fetchpriority' => $fetchpriority,
+				'src'                       => $src,
+				'version'                   => $version,
+				'dependencies'              => $dependencies,
+				'fetchpriority'             => $fetchpriority,
+				'load_on_client_navigation' => isset( $args['load_on_client_navigation'] ) ? $args['load_on_client_navigation'] : false,
 			);
 		}
 	}
@@ -218,6 +221,7 @@ class WP_Script_Modules {
 	 *     Optional. An array of additional args. Default empty array.
 	 *
 	 *     @type 'auto'|'low'|'high' $fetchpriority Fetch priority. Default 'auto'. Optional.
+	 *     @type bool $load_on_client_navigation Whether the script module should be loaded on client navigation. Default false. Optional.
 	 * }
 	 */
 	public function enqueue( string $id, string $src = '', array $deps = array(), $version = false, array $args = array() ) {
@@ -331,6 +335,9 @@ class WP_Script_Modules {
 			}
 			if ( $fetchpriority !== $script_module['fetchpriority'] ) {
 				$args['data-wp-fetchpriority'] = $script_module['fetchpriority'];
+			}
+			if ( isset( $script_module['load_on_client_navigation'] ) && true === $script_module['load_on_client_navigation'] ) {
+				$args['data-wp-router-options'] = '{ "loadOnClientNavigation": true }';
 			}
 			wp_print_script_tag( $args );
 		}
