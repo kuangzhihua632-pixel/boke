@@ -713,6 +713,31 @@ fieldset label,
 	display: inline-block;
 }
 
+/* Caps lock warning */
+.wp-pwd .caps-warning {
+	display: none;
+	position: relative;
+	background: #f5e6ab;
+	padding: 6px 10px;
+	top: -8px;
+}
+
+.wp-pwd .caps-icon {
+	display: inline-flex;
+    justify-content: center;
+    background-color: #fcf9e8;
+    width: 20px;
+    height: 20px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+.wp-pwd .caps-warning-text {
+	vertical-align: middle;
+}
+/* Caps lock warning */
+
 p.search-box {
 	display: flex;
 	flex-wrap: wrap;
