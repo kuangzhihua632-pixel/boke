@@ -451,27 +451,7 @@ final class WP_Interactivity_API {
 
 					// Checks if there is a server directive processor registered for each directive.
 					foreach ( $p->get_attribute_names_with_prefix( 'data-wp-' ) as $attribute_name ) {
-						if ( ! preg_match(
-							/*
-							 * This must align with the client-side regex used by the interactivity API.
-							 * @see https://github.com/WordPress/gutenberg/blob/ca616014255efbb61f34c10917d52a2d86c1c660/packages/interactivity/src/vdom.ts#L20-L32
-							 */
-							'/' .
-							'^data-wp-' .
-							// Match alphanumeric characters including hyphen-separated
-							// segments. It excludes underscore intentionally to prevent confusion.
-							// E.g., "custom-directive".
-							'([a-z0-9]+(?:-[a-z0-9]+)*)' .
-							// (Optional) Match '--' followed by any alphanumeric charachters. It
-							// excludes underscore intentionally to prevent confusion, but it can
-							// contain multiple hyphens. E.g., "--custom-prefix--with-more-info".
-							'(?:--([a-z0-9_-]+))?$' .
-							'/i',
-							$attribute_name
-						) ) {
-							continue;
-						}
-						list( $directive_prefix ) = $this->extract_prefix_and_suffix( $attribute_name );
+						$directive_prefix = 'data-wp-' . $this->parse_directive_name( $attribute_name )['prefix'];
 						if ( array_key_exists( $directive_prefix, self::$directive_processors ) ) {
 							$directives_prefixes[] = $directive_prefix;
 						}
@@ -671,25 +651,74 @@ final class WP_Interactivity_API {
 	}
 
 	/**
-	 * Extracts the directive attribute name to separate and return the directive
-	 * prefix and an optional suffix.
+	 * Parse the directive name to extract the following parts:
+	 * - Prefix: The main directive name without "data-wp-".
+	 * - Suffix: An optional suffix used during directive processing, extracted after the first double hyphen "--".
+	 * - Unique ID: An optional unique identifier, extracted after the first triple hyphen "---".
 	 *
-	 * The suffix is the string after the first double hyphen and the prefix is
-	 * everything that comes before the suffix.
+	 * This function has an equivalent version for the client side.
+	 * See `parseDirectiveName` in https://github.com/WordPress/gutenberg/blob/trunk/packages/interactivity/src/vdom.ts.:
 	 *
-	 * Example:
+	 * See examples in the function unit tests `test_parse_directive_name`.
 	 *
-	 *     extract_prefix_and_suffix( 'data-wp-interactive' )   => array( 'data-wp-interactive', null )
-	 *     extract_prefix_and_suffix( 'data-wp-bind--src' )     => array( 'data-wp-bind', 'src' )
-	 *     extract_prefix_and_suffix( 'data-wp-foo--and--bar' ) => array( 'data-wp-foo', 'and--bar' )
-	 *
-	 * @since 6.5.0
+	 * @since 6.9.0
 	 *
 	 * @param string $directive_name The directive attribute name.
-	 * @return array An array containing the directive prefix and optional suffix.
+	 * @return array An array containing the directive prefix, optional suffix, and optional unique ID.
 	 */
-	private function extract_prefix_and_suffix( string $directive_name ): array {
-		return explode( '--', $directive_name, 2 );
+	private function parse_directive_name( string $directive_name ): ?array {
+		// Remove the first 8 characters (assumes "data-wp-" prefix)
+		$name = substr( $directive_name, 8 );
+
+		// Check for invalid characters (anything not a-z, 0-9, -, or _)
+		if ( preg_match( '/[^a-z0-9\-_]/i', $name ) ) {
+			return null;
+		}
+
+		// Find the first occurrence of '--' to separate the prefix
+		$suffix_index = strpos( $name, '--' );
+
+		if ( false === $suffix_index ) {
+			return array(
+				'prefix'    => $name,
+				'suffix'    => null,
+				'unique_id' => null,
+			);
+		}
+
+		$prefix    = substr( $name, 0, $suffix_index );
+		$remaining = substr( $name, $suffix_index );
+
+		// If remaining starts with '---' but not '----', it's a unique_id
+		if ( '---' === substr( $remaining, 0, 3 ) && '-' !== ( $remaining[3] ?? '' ) ) {
+			return array(
+				'prefix'    => $prefix,
+				'suffix'    => null,
+				'unique_id' => '---' !== $remaining ? substr( $remaining, 3 ) : null,
+			);
+		}
+
+		// Otherwise, remove the first two dashes for a potential suffix
+		$suffix = substr( $remaining, 2 );
+
+		// Look for '---' in the suffix for a unique_id
+		$unique_id_index = strpos( $suffix, '---' );
+
+		if ( false !== $unique_id_index && '-' !== ( $suffix[ $unique_id_index + 3 ] ?? '' ) ) {
+			$unique_id = substr( $suffix, $unique_id_index + 3 );
+			$suffix    = substr( $suffix, 0, $unique_id_index );
+			return array(
+				'prefix'    => $prefix,
+				'suffix'    => empty( $suffix ) ? null : $suffix,
+				'unique_id' => empty( $unique_id ) ? null : $unique_id,
+			);
+		}
+
+		return array(
+			'prefix'    => $prefix,
+			'suffix'    => empty( $suffix ) ? null : $suffix,
+			'unique_id' => null,
+		);
 	}
 
 	/**
@@ -822,30 +851,58 @@ final class WP_Interactivity_API {
 			return;
 		}
 
-		$attribute_value = $p->get_attribute( 'data-wp-context' );
-		$namespace_value = end( $this->namespace_stack );
+		$all_context_attributes = $p->get_attribute_names_with_prefix( 'data-wp-context' );
+		// Filter out entries with a suffix and ensure it is only 'data-wp-context'.
+		$all_context_attributes = array_filter(
+			$all_context_attributes,
+			function ( $attribute_name ) {
+				$params = $this->parse_directive_name( $attribute_name );
+				return null === $params['suffix'] && 'context' === $params['prefix'];
+			}
+		);
+		usort(
+			$all_context_attributes,
+			function ( $a, $b ) {
+				$a_parsed = $this->parse_directive_name( $a );
+				$b_parsed = $this->parse_directive_name( $b );
 
-		// Separates the namespace from the context JSON object.
-		list( $namespace_value, $decoded_json ) = is_string( $attribute_value ) && ! empty( $attribute_value )
-			? $this->extract_directive_value( $attribute_value, $namespace_value )
-			: array( $namespace_value, null );
+				$a_id = $a_parsed['unique_id'] ?? '';
+				$b_id = $b_parsed['unique_id'] ?? '';
 
-		/*
-		 * If there is a namespace, it adds a new context to the stack merging the
-		 * previous context with the new one.
-		 */
-		if ( is_string( $namespace_value ) ) {
-			$this->context_stack[] = array_replace_recursive(
-				end( $this->context_stack ) !== false ? end( $this->context_stack ) : array(),
-				array( $namespace_value => is_array( $decoded_json ) ? $decoded_json : array() )
-			);
-		} else {
+				return $b_id <=> $a_id;
+			}
+		);
+
+		foreach ( $all_context_attributes as $attribute_name ) {
+			$params = $this->parse_directive_name( $attribute_name );
+			if ( 'context' !== $params['prefix'] || null !== $params['suffix'] ) {
+				continue;
+			}
+			$attribute_value = $p->get_attribute( $attribute_name );
+			$namespace_value = end( $this->namespace_stack );
+
+			// Separates the namespace from the context JSON object.
+			list( $namespace_value, $decoded_json ) = is_string( $attribute_value ) && ! empty( $attribute_value )
+				? $this->extract_directive_value( $attribute_value, $namespace_value )
+				: array( $namespace_value, null );
+
 			/*
-			 * If there is no namespace, it pushes the current context to the stack.
-			 * It needs to do so because the function pops out the current context
-			 * from the stack whenever it finds a `data-wp-context`'s closing tag.
+			 * If there is a namespace, it adds a new context to the stack merging the
+			 * previous context with the new one.
 			 */
-			$this->context_stack[] = end( $this->context_stack );
+			if ( is_string( $namespace_value ) ) {
+				$this->context_stack[] = array_replace_recursive(
+					end( $this->context_stack ) !== false ? end( $this->context_stack ) : array(),
+					array( $namespace_value => is_array( $decoded_json ) ? $decoded_json : array() )
+				);
+			} else {
+				/*
+				 * If there is no namespace, it pushes the current context to the stack.
+				 * It needs to do so because the function pops out the current context
+				 * from the stack whenever it finds a `data-wp-context`'s closing tag.
+				 */
+				$this->context_stack[] = end( $this->context_stack );
+			}
 		}
 	}
 
@@ -865,8 +922,8 @@ final class WP_Interactivity_API {
 			$all_bind_directives = $p->get_attribute_names_with_prefix( 'data-wp-bind--' );
 
 			foreach ( $all_bind_directives as $attribute_name ) {
-				list( , $bound_attribute ) = $this->extract_prefix_and_suffix( $attribute_name );
-				if ( empty( $bound_attribute ) ) {
+				['suffix' => $bound_attribute, 'unique_id' => $unique_id] = $this->parse_directive_name( $attribute_name );
+				if ( empty( $bound_attribute ) || null !== $unique_id ) {
 					return;
 				}
 
@@ -917,7 +974,7 @@ final class WP_Interactivity_API {
 			$all_class_directives = $p->get_attribute_names_with_prefix( 'data-wp-class--' );
 
 			foreach ( $all_class_directives as $attribute_name ) {
-				list( , $class_name ) = $this->extract_prefix_and_suffix( $attribute_name );
+				$class_name = $this->parse_directive_name( $attribute_name )['suffix'];
 				if ( empty( $class_name ) ) {
 					return;
 				}
@@ -950,8 +1007,9 @@ final class WP_Interactivity_API {
 			$all_style_attributes = $p->get_attribute_names_with_prefix( 'data-wp-style--' );
 
 			foreach ( $all_style_attributes as $attribute_name ) {
-				list( , $style_property ) = $this->extract_prefix_and_suffix( $attribute_name );
-				if ( empty( $style_property ) ) {
+				$style_property = $this->parse_directive_name( $attribute_name )['suffix'];
+				['suffix' => $style_property, 'unique_id' => $unique_id] = $this->parse_directive_name( $attribute_name );
+				if ( empty( $style_property ) || null !== $unique_id ) {
 					continue;
 				}
 
@@ -1039,7 +1097,10 @@ final class WP_Interactivity_API {
 	private function data_wp_text_processor( WP_Interactivity_API_Directives_Processor $p, string $mode ) {
 		if ( 'enter' === $mode ) {
 			$attribute_value = $p->get_attribute( 'data-wp-text' );
-			$result          = $this->evaluate( $attribute_value );
+			if ( empty( $attribute_value ) ) {
+				return;
+			}
+			$result = $this->evaluate( $attribute_value );
 
 			/*
 			 * Follows the same logic as Preact in the client and only changes the
@@ -1167,11 +1228,19 @@ HTML;
 	 */
 	private function data_wp_each_processor( WP_Interactivity_API_Directives_Processor $p, string $mode, array &$tag_stack ) {
 		if ( 'enter' === $mode && 'TEMPLATE' === $p->get_tag() ) {
-			$attribute_name   = $p->get_attribute_names_with_prefix( 'data-wp-each' )[0];
-			$extracted_suffix = $this->extract_prefix_and_suffix( $attribute_name );
-			$item_name        = isset( $extracted_suffix[1] ) ? $this->kebab_to_camel_case( $extracted_suffix[1] ) : 'item';
-			$attribute_value  = $p->get_attribute( $attribute_name );
-			$result           = $this->evaluate( $attribute_value );
+			$each_directives = $p->get_attribute_names_with_prefix( 'data-wp-each' );
+			if ( count( $each_directives ) > 1 ) {
+				// There should be only one `data-wp-each` directive per template tag.
+				return;
+			}
+			$attribute_name = $each_directives[0];
+			['suffix' => $extracted_suffix, 'unique_id' => $unique_id] = $this->parse_directive_name( $attribute_name );
+			if ( null !== $unique_id ) {
+				return;
+			}
+			$item_name       = isset( $extracted_suffix ) ? $this->kebab_to_camel_case( $extracted_suffix ) : 'item';
+			$attribute_value = $p->get_attribute( $attribute_name );
+			$result          = $this->evaluate( $attribute_value );
 
 			// Gets the content between the template tags and leaves the cursor in the closer tag.
 			$inner_content = $p->get_content_between_balanced_template_tags();
