@@ -51,6 +51,14 @@ class WP_Script_Modules {
 	private $dependents_map = array();
 
 	/**
+	 * Holds the script module identifiers that have been printed.
+	 *
+	 * @since 6.9.0
+	 * @var string[]
+	 */
+	private $done = array();
+
+	/**
 	 * Registers the script module if no script module with that script module
 	 * identifier has already been registered.
 	 *
@@ -84,6 +92,7 @@ class WP_Script_Modules {
 	 * @param array             $args     {
 	 *     Optional. An array of additional args. Default empty array.
 	 *
+	 *     @type bool                $in_footer     Whether to print the script module in the footer. Default 'false'. Optional.
 	 *     @type 'auto'|'low'|'high' $fetchpriority Fetch priority. Default 'auto'. Optional.
 	 * }
 	 */
@@ -110,6 +119,8 @@ class WP_Script_Modules {
 				}
 			}
 
+			$in_footer = isset( $args['in_footer'] ) && (bool) $args['in_footer'];
+
 			$fetchpriority = 'auto';
 			if ( isset( $args['fetchpriority'] ) ) {
 				if ( $this->is_valid_fetchpriority( $args['fetchpriority'] ) ) {
@@ -132,6 +143,7 @@ class WP_Script_Modules {
 				'src'           => $src,
 				'version'       => $version,
 				'dependencies'  => $dependencies,
+				'in_footer'     => $in_footer,
 				'fetchpriority' => $fetchpriority,
 			);
 		}
@@ -217,6 +229,7 @@ class WP_Script_Modules {
 	 * @param array             $args     {
 	 *     Optional. An array of additional args. Default empty array.
 	 *
+	 *     @type bool                $in_footer     Whether to print the script module in the footer. Default 'false'. Optional.
 	 *     @type 'auto'|'low'|'high' $fetchpriority Fetch priority. Default 'auto'. Optional.
 	 * }
 	 */
@@ -263,10 +276,17 @@ class WP_Script_Modules {
 	 * @since 6.5.0
 	 */
 	public function add_hooks() {
-		$position = wp_is_block_theme() ? 'wp_head' : 'wp_footer';
-		add_action( $position, array( $this, 'print_import_map' ) );
-		add_action( $position, array( $this, 'print_enqueued_script_modules' ) );
-		add_action( $position, array( $this, 'print_script_module_preloads' ) );
+		add_action( wp_is_block_theme() ? 'wp_head' : 'wp_footer', array( $this, 'print_import_map' ) );
+		if ( wp_is_block_theme() ) {
+			// Modules can only be printed in the head for block themes because only with
+			// block themes will import map be fully populated by modules discovered by
+			// rendering the block template. In classic themes, modules are enqueued during
+			// template rendering, thus the import map must be printed in the footer,
+			// followed by all enqueued modules.
+			add_action( 'wp_head', array( $this, 'print_head_enqueued_script_modules' ) );
+		}
+		add_action( 'wp_footer', array( $this, 'print_enqueued_script_modules' ) );
+		add_action( wp_is_block_theme() ? 'wp_head' : 'wp_footer', array( $this, 'print_script_module_preloads' ) );
 
 		add_action( 'admin_print_footer_scripts', array( $this, 'print_import_map' ) );
 		add_action( 'admin_print_footer_scripts', array( $this, 'print_enqueued_script_modules' ) );
@@ -311,29 +331,69 @@ class WP_Script_Modules {
 	}
 
 	/**
-	 * Prints the enqueued script modules using script tags with type="module"
-	 * attributes.
+	 * Prints the enqueued script modules in head.
+	 *
+	 * @since 6.9.0
+	 */
+	public function print_head_enqueued_script_modules() {
+		$script_modules            = $this->get_marked_for_enqueue();
+		$sorted_script_modules_ids = $this->get_sorted_dependencies( array_keys( $script_modules ) );
+		foreach ( $sorted_script_modules_ids as $id ) {
+			if ( isset( $script_modules[ $id ] ) && ! $script_modules[ $id ]['in_footer'] ) {
+				// If any dependency is set to be printed in footer, skip printing this module in head.
+				$dependencies = $this->get_dependencies( array( $id ) );
+				foreach ( $dependencies as $dependency_id => $dependency ) {
+					if ( in_array( $dependency_id, $this->queue, true ) && $dependency['in_footer'] ) {
+						continue 2;
+					}
+				}
+				$this->done[] = $id;
+				$this->print_script_module( $id, $script_modules[ $id ] );
+			}
+		}
+	}
+
+	/**
+	 * Prints the enqueued script modules in footer.
 	 *
 	 * @since 6.5.0
 	 */
 	public function print_enqueued_script_modules() {
-		foreach ( $this->get_marked_for_enqueue() as $id => $script_module ) {
-			$args = array(
-				'type' => 'module',
-				'src'  => $this->get_src( $id ),
-				'id'   => $id . '-js-module',
-			);
-
-			$dependents    = $this->get_recursive_dependents( $id );
-			$fetchpriority = $this->get_highest_fetchpriority( array_merge( array( $id ), $dependents ) );
-			if ( 'auto' !== $fetchpriority ) {
-				$args['fetchpriority'] = $fetchpriority;
+		$script_modules            = $this->get_marked_for_enqueue();
+		$sorted_script_modules_ids = $this->get_sorted_dependencies( array_keys( $script_modules ) );
+		foreach ( $sorted_script_modules_ids as $id ) {
+			if ( isset( $script_modules[ $id ] ) ) {
+				$this->done[] = $id;
+				$this->print_script_module( $id, $script_modules[ $id ] );
 			}
-			if ( $fetchpriority !== $script_module['fetchpriority'] ) {
-				$args['data-wp-fetchpriority'] = $script_module['fetchpriority'];
-			}
-			wp_print_script_tag( $args );
 		}
+	}
+
+	/**
+	 * Prints the enqueued script module using script tags with type="module"
+	 * attributes.
+	 *
+	 * @since 6.9.0
+	 *
+	 * @param string $id     The script module identifier.
+	 * @param array  $module The script module to print.
+	 */
+	private function print_script_module( string $id, array $script_module ) {
+		$args = array(
+			'type' => 'module',
+			'src'  => $this->get_src( $id ),
+			'id'   => $id . '-js-module',
+		);
+
+		$dependents    = $this->get_recursive_dependents( $id );
+		$fetchpriority = $this->get_highest_fetchpriority( array_merge( array( $id ), $dependents ) );
+		if ( 'auto' !== $fetchpriority ) {
+			$args['fetchpriority'] = $fetchpriority;
+		}
+		if ( $fetchpriority !== $script_module['fetchpriority'] ) {
+			$args['data-wp-fetchpriority'] = $script_module['fetchpriority'];
+		}
+		wp_print_script_tag( $args );
 	}
 
 	/**
@@ -518,6 +578,52 @@ class WP_Script_Modules {
 		};
 
 		return array_unique( $get( $id ) );
+	}
+
+	/**
+	 * Sorts the given script module identifiers based on their dependencies.
+	 *
+	 * It will return a list of script module identifiers sorted in the order
+	 * they should be printed, so that dependencies are printed before the script
+	 * modules that depend on them.
+	 *
+	 * @since 6.9.0
+	 *
+	 * @param string[] $ids The identifiers of the script modules to sort.
+	 * @return string[] Sorted list of script module identifiers.
+	 */
+	private function get_sorted_dependencies( array $ids ): array {
+		$sorted = array();
+		$sorter = function ( array $ids, bool $recursion = false ) use ( &$sorter, &$sorted ) {
+			foreach ( $ids as $id ) {
+				if ( in_array( $id, $this->done, true ) || in_array( $id, $sorted, true ) ) { // Already done.
+					continue;
+				}
+
+				$keep_going = true;
+				if ( ! isset( $this->registered[ $id ] ) ) {
+					$keep_going = false; // Item doesn't exist.
+				} elseif ( array_diff( array_column( $this->registered[ $id ]['dependencies'], 'id' ), array_keys( $this->registered ) ) ) {
+					$keep_going = false; // Item requires dependencies that don't exist.
+				} elseif ( ! $sorter( array_column( $this->registered[ $id ]['dependencies'], 'id' ), true ) ) {
+					$keep_going = false; // Item requires dependencies that don't exist.
+				}
+
+				if ( ! $keep_going ) { // Either item or its dependencies don't exist.
+					if ( $recursion ) {
+						return false; // Abort this branch.
+					} else {
+						continue; // We're at the top level. Move on to the next one.
+					}
+				}
+
+				$sorted[] = $id;
+			}
+			return true;
+		};
+		$sorter( $ids );
+
+		return array_unique( $sorted );
 	}
 
 	/**
